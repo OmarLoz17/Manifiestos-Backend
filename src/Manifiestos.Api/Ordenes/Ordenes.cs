@@ -558,7 +558,12 @@ public sealed class RepositorioOrdenes(NpgsqlDataSource datos) : IRepositorioOrd
                   AND NOT EXISTS (SELECT 1 FROM negocio.parada_baja pb WHERE (pb.organizacion_id, pb.sucursal_id, pb.parada_id) = (pa.organizacion_id, pa.sucursal_id, pa.id)))
             """, organizacion, sucursal, parada, ruta, cliente))
             if (!(bool)(await cmd.ExecuteScalarAsync(ct))!) return ResultadoEscritura.Invalida(fosas ? EndpointsOrdenes.MensajeAjusteFosas : EndpointsOrdenes.MensajeAjusteBanos);
+        // R2-08: dos cambios simultáneos de lo mismo se turnan (si no, leerían la misma revisión y uno chocaría con la clave).
+        await using (var cmd = tx.Comando("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", $"ajuste:{(fosas ? "f" : "b")}:{organizacion}:{parada}:{cliente}:{fecha:yyyy-MM-dd}"))
+            await cmd.ExecuteNonQueryAsync(ct);
         // R2-03: las órdenes ya atendidas (con captura) no pueden quedar fuera: no se baja de la última vuelta capturada ese día.
+        // Auditoría 1-dic (1.2): sin tope fijo. El servidor solo emite vueltas 1..N con N = órdenes del plan (cualquier revisión)
+        // o del ajuste de ese día, así que el mayor N registrado acota todas las vueltas posibles de ese cliente en la parada.
         if (fosas)
         {
             Guid? jornada = null;
@@ -568,17 +573,20 @@ public sealed class RepositorioOrdenes(NpgsqlDataSource datos) : IRepositorioOrd
             {
                 int ultima;
                 await using (var cmd = tx.Comando("""
-                    SELECT coalesce(max(g), 0) FROM generate_series(1, 500) g
+                    SELECT coalesce(max(g), 0) FROM generate_series(1, greatest(
+                        (SELECT max(pc.fosas_planeadas) FROM negocio.parada_version x
+                            JOIN negocio.parada_cliente pc ON (pc.organizacion_id, pc.sucursal_id, pc.version_id) = (x.organizacion_id, x.sucursal_id, x.id)
+                            WHERE (x.organizacion_id, x.sucursal_id, x.parada_id) = ($1, $2, $4) AND pc.cliente_id = $5),
+                        (SELECT max(af.fosas) FROM negocio.ajuste_fosas_dia af
+                            WHERE (af.organizacion_id, af.sucursal_id, af.parada_id, af.cliente_id, af.fecha) = ($1, $2, $4, $5, $6::date)),
+                        0)) g
                     WHERE EXISTS (SELECT 1 FROM negocio.captura_trabajo_efectiva ct WHERE ct.organizacion_id = $1 AND ct.sucursal_id = $2
                                   AND ct.orden_derivada_id = md5($3::text || ':' || $4::text || ':' || $5::text || ':' || g::text)::uuid)
-                    """, organizacion, sucursal, j, parada, cliente))
+                    """, organizacion, sucursal, j, parada, cliente, fecha))
                     ultima = Convert.ToInt32(await cmd.ExecuteScalarAsync(ct));
                 if (cantidad < ultima) return ResultadoEscritura.Invalida($"Ya hay órdenes atendidas hasta la número {ultima}: no se puede bajar de {ultima}.");
             }
         }
-        // R2-08: dos cambios simultáneos de lo mismo se turnan (si no, leerían la misma revisión y uno chocaría con la clave).
-        await using (var cmd = tx.Comando("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", $"ajuste:{(fosas ? "f" : "b")}:{organizacion}:{parada}:{cliente}:{fecha:yyyy-MM-dd}"))
-            await cmd.ExecuteNonQueryAsync(ct);
         int revision;
         var tabla = fosas ? "ajuste_fosas_dia" : "ajuste_banos_dia";
         // Sin cambio real (la cantidad vigente de ese día ya es esa): no se guarda otra revisión ni se avisa al operador (Revision = 0).

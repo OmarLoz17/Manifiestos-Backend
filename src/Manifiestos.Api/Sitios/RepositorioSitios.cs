@@ -111,13 +111,18 @@ public sealed class RepositorioSitios(NpgsqlDataSource datos) : IRepositorioSiti
         var fotos = new List<FotoDeSitio>();
         await using (var cmd = tx.Comando($"""
             WITH candidatas AS (
-                SELECT pv.parada_id, pc.cliente_id, false AS extraordinaria
+                -- Auditoría 1-dic (1.2): «tope» = mayor número de órdenes que tuvo ese cliente en la parada (plan de cualquier revisión
+                -- o ajuste de un día). El servidor solo emite vueltas 1..tope, así que acota la búsqueda sin un máximo fijo.
+                SELECT pv.parada_id, pc.cliente_id, false AS extraordinaria,
+                       greatest(max(pc.fosas_planeadas), (SELECT max(af.fosas) FROM negocio.ajuste_fosas_dia af
+                           WHERE (af.organizacion_id, af.sucursal_id, af.parada_id, af.cliente_id) = ($1, $2, pv.parada_id, pc.cliente_id)), 0) AS tope
                 FROM negocio.parada_version pv
                 JOIN negocio.parada_version otras ON (otras.organizacion_id, otras.sucursal_id, otras.parada_id) = (pv.organizacion_id, pv.sucursal_id, pv.parada_id)
                 JOIN negocio.parada_cliente pc ON (pc.organizacion_id, pc.sucursal_id, pc.version_id) = (otras.organizacion_id, otras.sucursal_id, otras.id)
                 WHERE pv.organizacion_id = $1 AND pv.sucursal_id = $2 AND pv.sitio_id = $3
+                GROUP BY pv.parada_id, pc.cliente_id
                 UNION
-                SELECT pe.id, pc.cliente_id, true
+                SELECT pe.id, pc.cliente_id, true, coalesce(pc.fosas_planeadas, 0)
                 FROM negocio.parada_extraordinaria pe
                 JOIN negocio.parada_extraordinaria_cliente pc ON (pc.organizacion_id, pc.sucursal_id, pc.parada_extraordinaria_id) = (pe.organizacion_id, pe.sucursal_id, pe.id)
                 WHERE pe.organizacion_id = $1 AND pe.sucursal_id = $2 AND pe.sitio_id = $3
@@ -133,7 +138,7 @@ public sealed class RepositorioSitios(NpgsqlDataSource datos) : IRepositorioSiti
                 WHERE ct.organizacion_id = $1 AND ct.sucursal_id = $2 AND ct.tipo = 'SERVICIO_OPERADOR' AND k.ocurrida_en >= now() - interval '{DiasDeFotos} days'
                   AND negocio.captura_aplicable(ct.organizacion_id, ct.sucursal_id, ct.captura_id)
                   AND EXISTS (
-                      SELECT 1 FROM candidatas c CROSS JOIN generate_series(1, 100) n
+                      SELECT 1 FROM candidatas c CROSS JOIN LATERAL generate_series(1, c.tope) n
                       WHERE md5(ct.jornada_id::text || ':' || c.parada_id::text || ':' || c.cliente_id::text || ':' || n)::uuid = ct.orden_derivada_id
                         AND (c.extraordinaria OR $3 = (SELECT x.sitio_id FROM negocio.parada_version x
                                 WHERE x.organizacion_id = $1 AND x.sucursal_id = $2 AND x.parada_id = c.parada_id

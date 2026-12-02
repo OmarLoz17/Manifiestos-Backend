@@ -362,6 +362,42 @@ public sealed class CapturasMovilTests(BaseDatosPrueba bd) : IClassFixture<BaseD
         Assert.Empty(await FotosAsync(await SitioDeAsync(otro)));
     }
 
+    [Fact]
+    public async Task Vueltas_altas_capturadas_protegen_el_ajuste_y_salen_en_fotos_del_sitio_sin_tope_fijo()
+    {
+        // Auditoría 1-dic (1.2): antes solo se buscaban vueltas 1..500 (ajuste) y 1..100 (fotos del sitio).
+        var s = await SesionAsync(); var o = await OrdenesAsync(s, fosas: 501, autorizado: true);
+        foreach (var cual in new[] { 100, 500 })   // vueltas 101 y 501
+            Assert.Equal(HttpStatusCode.OK, (await EnviarAsync(s.Http, Sobre(s, Guid.NewGuid(), orden: o.Ordenes[cual], jornada: o.Jornada, fecha: DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()))).StatusCode);
+
+        var correo = $"vueltas-{Guid.NewGuid():N}@example.invalid";
+        await bd.AutorizarAsync(correo, escribir: true);
+        var web = _api.NuevoNavegador();
+        Assert.Equal(HttpStatusCode.NoContent, (await web.EntrarAsync(ValidadorFicticio.Token($"s-{correo}", correo))).StatusCode);
+        var ruta = Guid.Parse(await bd.ConsultarAsync($"SELECT ruta_id FROM negocio.jornada WHERE id='{o.Jornada}'"));
+        var parada = Guid.Parse(await bd.ConsultarAsync($"SELECT p.id FROM negocio.parada p WHERE p.ruta_id='{ruta}'"));
+        var sitio = Guid.Parse(await bd.ConsultarAsync($"SELECT pv.sitio_id FROM negocio.parada_version pv WHERE pv.parada_id='{parada}'"));
+        async Task<HttpStatusCode> AjustarAsync(int fosas)
+        {
+            var peticion = new HttpRequestMessage(HttpMethod.Put, "/api/ordenes/ajustes-fosas")
+                { Content = JsonContent.Create(new { rutaId = ruta, fecha = Hoy, paradaId = parada, clienteId = o.Cliente, fosas }) };
+            peticion.Headers.Add(ServiciosAcceso.CabeceraCsrf, await web.CsrfAsync());
+            return (await web.SendAsync(peticion)).StatusCode;
+        }
+        Assert.Equal(HttpStatusCode.BadRequest, await AjustarAsync(500));   // la 501 ya se atendió
+        Assert.Equal(HttpStatusCode.BadRequest, await AjustarAsync(100));
+        Assert.Equal(HttpStatusCode.NoContent, await AjustarAsync(600));
+        // Dos ajustes simultáneos con capturas: el que baja de lo atendido se rechaza, el otro queda.
+        var a = AjustarAsync(400); var b = AjustarAsync(700);
+        Assert.Equal((HttpStatusCode.BadRequest, HttpStatusCode.NoContent), (await a, await b));
+        Assert.Equal("700", await bd.ConsultarAsync($"SELECT fosas FROM negocio.ajuste_fosas_dia WHERE parada_id='{parada}' ORDER BY revision DESC LIMIT 1"));
+        // Tras subir a 700, la 501 sigue protegida (el tope sale de los datos, no de la cantidad vigente).
+        Assert.Equal(HttpStatusCode.BadRequest, await AjustarAsync(500));
+        Assert.Equal(HttpStatusCode.NoContent, await AjustarAsync(501));
+
+        Assert.Equal(2, JsonDocument.Parse(await web.GetStringAsync($"/api/sitios/{sitio}/fotos")).RootElement.GetArrayLength());
+    }
+
     [Theory]
     [InlineData(true)]   // la fosa propia (cliente general) ya no es una orden: viaja como parada de sanitarios (decisión 0033)
     public async Task Ordenes_muestra_por_orden_si_firmaron_el_transportista_el_cliente_y_agua_y_drenaje(bool autorizado)
