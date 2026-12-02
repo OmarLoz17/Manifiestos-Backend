@@ -33,6 +33,8 @@ public interface IAlmacenDrive
     Task<string> SubirAsync(ArchivoParaDrive archivo, string rutaLocal, CancellationToken ct);
     /// <summary>Lee un archivo ya subido (cuando la copia del VPS se limpió). null si Drive no está configurado o el archivo no existe.</summary>
     Task<byte[]?> LeerAsync(string driveId, CancellationToken ct);
+    /// <summary>Tamaño en bytes de la copia en Drive; null si no existe o está en la papelera. Falla si Drive no responde.</summary>
+    Task<long?> TamanoAsync(string driveId, CancellationToken ct);
 }
 
 public sealed class AlmacenDrive(HttpClient http, IOptions<OpcionesDrive> opciones, IHostEnvironment entorno, ILogger<AlmacenDrive> log) : IAlmacenDrive
@@ -132,6 +134,19 @@ public sealed class AlmacenDrive(HttpClient http, IOptions<OpcionesDrive> opcion
         if (r.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
         if (!r.IsSuccessStatusCode) throw new HttpRequestException($"Drive respondió {(int)r.StatusCode}.");
         return await r.Content.ReadAsByteArrayAsync(ct);
+    }
+
+    public async Task<long?> TamanoAsync(string driveId, CancellationToken ct)
+    {
+        if (!Activo || string.IsNullOrWhiteSpace(driveId)) return null;
+        using var req = new HttpRequestMessage(HttpMethod.Get, $"{Api}/files/{Uri.EscapeDataString(driveId)}?fields=size,trashed&supportsAllDrives=true");
+        req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", await AccesoAsync(ct));
+        using var r = await http.SendAsync(req, ct);
+        if (r.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        if (!r.IsSuccessStatusCode) throw new HttpRequestException($"Drive respondió {(int)r.StatusCode}.");
+        var f = await r.Content.ReadFromJsonAsync<JsonElement>(ct);
+        if (f.TryGetProperty("trashed", out var t) && t.ValueKind == JsonValueKind.True) return null;
+        return f.TryGetProperty("size", out var sz) && long.TryParse(sz.GetString(), out var n) ? n : null;
     }
 
     public async Task<string> SubirAsync(ArchivoParaDrive a, string rutaLocal, CancellationToken ct)

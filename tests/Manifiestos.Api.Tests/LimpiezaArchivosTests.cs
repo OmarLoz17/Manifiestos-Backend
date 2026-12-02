@@ -16,7 +16,7 @@ public sealed class LimpiezaArchivosTests(BaseDatosPrueba bd) : IClassFixture<Ba
     public async Task DisposeAsync() => await _api.DisposeAsync();
 
     /// <summary>Un archivo con copia en el VPS (y en disco) y, opcionalmente, en Drive verificada hace <paramref name="diasEnDrive"/> días.</summary>
-    private async Task<(Guid Id, string Ruta)> SembrarAsync(int? diasEnDrive, int bytes = 64, int bytesEnDisco = 64)
+    private async Task<(Guid Id, string Ruta)> SembrarAsync(int? diasEnDrive, int bytes = 64, int bytesEnDisco = 64, long? tamanoEnDrive = -1)
     {
         var id = Guid.NewGuid(); var clave = $"limpieza/{id:N}.jpg";
         var ruta = Path.Combine(_api.RutaArchivos, clave); Directory.CreateDirectory(Path.GetDirectoryName(ruta)!);
@@ -27,6 +27,8 @@ public sealed class LimpiezaArchivosTests(BaseDatosPrueba bd) : IClassFixture<Ba
             INSERT INTO negocio.ubicacion_archivo(organizacion_id,sucursal_id,archivo_id,proveedor,clave_externa,verificada_en) VALUES('{Org}','{Suc}','{id}','vps','{clave}', now());
             {drive}
             """);
+        // Lo que Drive responde al confirmar: por omisión, la copia existe y mide lo registrado; null = «no existe».
+        if (diasEnDrive is not null && tamanoEnDrive is not null) _api.Drive.Tamanos["drive-" + id.ToString("N")] = tamanoEnDrive == -1 ? bytes : tamanoEnDrive.Value;
         return (id, ruta);
     }
 
@@ -76,7 +78,7 @@ public sealed class LimpiezaArchivosTests(BaseDatosPrueba bd) : IClassFixture<Ba
     public async Task El_panel_sigue_sirviendo_el_archivo_retirado_desde_Drive()
     {
         var a = await SembrarAsync(diasEnDrive: 30);
-        _api.Drive.Contenidos["drive-" + a.Id.ToString("N")] = [1, 2, 3, 4];
+        _api.Drive.Contenidos["drive-" + a.Id.ToString("N")] = [1, 2, 3, 4];   // el tamaño que confirma la limpieza sale de Tamanos
         var correo = $"limpieza-{Guid.NewGuid():N}@example.invalid";
         await bd.AutorizarAsync(correo);
         var nav = _api.NuevoNavegador();
@@ -87,5 +89,23 @@ public sealed class LimpiezaArchivosTests(BaseDatosPrueba bd) : IClassFixture<Ba
         var r = await nav.GetAsync($"/api/archivos/{a.Id}");
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         Assert.Equal([1, 2, 3, 4], await r.Content.ReadAsByteArrayAsync());
+    }
+
+    [Fact]
+    public async Task Si_Drive_dice_que_la_copia_no_existe_o_mide_distinto_no_se_borra_del_VPS()
+    {
+        var noExiste = await SembrarAsync(diasEnDrive: 30, tamanoEnDrive: null);
+        var otroTamano = await SembrarAsync(diasEnDrive: 30, tamanoEnDrive: 10);
+
+        await Servicio().LimpiarAsync(14, default);
+        Assert.True(File.Exists(noExiste.Ruta));
+        Assert.True(File.Exists(otroTamano.Ruta));
+        Assert.Equal("0", await bd.ConsultarAsync($"SELECT count(*) FROM sync.archivo_local_limpiado WHERE archivo_id IN ('{noExiste.Id}','{otroTamano.Id}')"));
+
+        // Cuando Drive ya confirma la copia completa, la siguiente pasada sí la retira.
+        _api.Drive.Tamanos["drive-" + noExiste.Id.ToString("N")] = 64;
+        await Servicio().LimpiarAsync(14, default);
+        Assert.False(File.Exists(noExiste.Ruta));
+        Assert.True(File.Exists(otroTamano.Ruta));
     }
 }

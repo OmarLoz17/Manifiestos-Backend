@@ -48,6 +48,10 @@ public sealed class DriveFicticio : Manifiestos.Api.Archivos.IAlmacenDrive
     /// <summary>Contenido que Drive «tiene» por ID, para probar la lectura cuando el VPS ya no conserva la copia.</summary>
     public Dictionary<string, byte[]> Contenidos { get; } = [];
     public Task<byte[]?> LeerAsync(string driveId, CancellationToken ct) => Task.FromResult(Contenidos.TryGetValue(driveId, out var b) ? b : null);
+    /// <summary>Tamaño que Drive «reporta» por ID; sin entrada (ni contenido) responde que no existe.</summary>
+    public Dictionary<string, long> Tamanos { get; } = [];
+    public Task<long?> TamanoAsync(string driveId, CancellationToken ct) =>
+        Task.FromResult(Tamanos.TryGetValue(driveId, out var n) ? n : Contenidos.TryGetValue(driveId, out var b) ? b.LongLength : (long?)null);
     public Task<string> SubirAsync(Manifiestos.Api.Archivos.ArchivoParaDrive archivo, string rutaLocal, CancellationToken ct)
     {
         if (Fallar) throw new HttpRequestException("Drive caído.");

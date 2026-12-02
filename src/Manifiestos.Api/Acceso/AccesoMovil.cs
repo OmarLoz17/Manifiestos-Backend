@@ -19,6 +19,8 @@ public sealed record ContextoOperador(Guid AccesoId, Guid SucursalId, Guid Perso
 public sealed record UsuarioMovil(Guid OrganizacionId, ContextoOperador Operador, string Rol = "telefono_operador");
 
 public sealed record SolicitudTokenAviso(string? Token);
+/// <summary>Conteos de capturas sin acuse del teléfono (auditoría 1-dic, 2.1). Sin contenido de las capturas.</summary>
+public sealed record ReportePendientes(int? Pendientes, int? ArchivoAusente, int? SinAcuse, int? Rechazadas, DateTimeOffset? MasAntigua, string? VersionApp, DateTimeOffset? MedidoEn);
 
 public sealed class RepositorioAccesoMovil(NpgsqlDataSource datos)
 {
@@ -36,6 +38,17 @@ public sealed class RepositorioAccesoMovil(NpgsqlDataSource datos)
         return (bool)(await cmd.ExecuteScalarAsync(ct))!;
     }
     /// <summary>Trabajo del día del operador autenticado (JSON ya armado en la base, solo lectura). Null = sin contexto vigente.</summary>
+    /// <summary>Guarda los conteos de pendientes de esta instalación (último medido gana). False = sin contexto vigente. Ver migración 0081.</summary>
+    public async Task<bool> RegistrarPendientesAsync(Guid org, Guid acceso, Guid instalacion, ReportePendientes r, CancellationToken ct)
+    {
+        await using var cmd = datos.CreateCommand("SELECT sync.registrar_pendientes_telefono($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)");
+        cmd.Parameters.AddWithValue(org); cmd.Parameters.AddWithValue(acceso); cmd.Parameters.AddWithValue(instalacion);
+        foreach (var n in new[] { r.Pendientes, r.ArchivoAusente, r.SinAcuse, r.Rechazadas }) cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Integer, Value = (object?)n ?? DBNull.Value });
+        cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.TimestampTz, Value = (object?)r.MasAntigua?.ToUniversalTime() ?? DBNull.Value });
+        cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.Text, Value = (object?)r.VersionApp ?? DBNull.Value });
+        cmd.Parameters.Add(new NpgsqlParameter { NpgsqlDbType = NpgsqlTypes.NpgsqlDbType.TimestampTz, Value = (object?)r.MedidoEn?.ToUniversalTime() ?? DBNull.Value });
+        return (bool)(await cmd.ExecuteScalarAsync(ct))!;
+    }
     public async Task<string?> TrabajoAsync(Guid org, Guid acceso, Guid instalacion, DateOnly fecha, CancellationToken ct)
     {
         // Las rutas fijas están programadas por omisión: se crea la jornada del día de las que salen hoy y aún no tienen fila (migración 0049).
@@ -319,6 +332,15 @@ public static class AccesoMovil
             catch (PostgresException e) when (e.SqlState=="42501") { return Rechazo(); }
             catch (PostgresException e) when (e.SqlState is "22023" or "22P02" or "22003" or "22007" or "23502" or "23514" or "23503" or "23505")
                 { return Results.BadRequest(new MensajeError("El envío no es válido.")); }
+        }).RequireAuthorization(Politica);
+
+        // Pendientes del teléfono (auditoría 1-dic, 2.1): solo conteos, para que Operaciones vea capturas atoradas. Último medido gana.
+        app.MapPut("/api/movil/pendientes",async (ReportePendientes r,HttpContext http,RepositorioAccesoMovil repo,IOptions<OpcionesAcceso> opciones) => {
+            if (!http.Request.IsHttps) return Results.BadRequest(new MensajeError("El acceso móvil requiere HTTPS."));
+            http.Response.Headers.CacheControl="no-store";
+            var c=(ContextoOperador)http.Items[ItemContexto]!;
+            try { return await repo.RegistrarPendientesAsync(opciones.Value.OrganizacionId,c.AccesoId,c.InstalacionId,r,http.RequestAborted) ? Results.NoContent() : Rechazo(); }
+            catch (PostgresException e) when (e.SqlState=="22023") { return Results.BadRequest(new MensajeError("El reporte no es válido.")); }
         }).RequireAuthorization(Politica);
 
         // Plantas (PTAR) para el paso 3. Lista provisional: sitios que no son punto de servicio (ver migración 0026).
