@@ -187,6 +187,19 @@ public sealed class AccesoWebTests : IClassFixture<BaseDatosPrueba>, IAsyncLifet
     }
 
     [Fact]
+    public async Task La_cookie_de_sesion_sobrevive_al_cerrar_el_navegador_y_dura_30_dias()
+    {
+        var correo = Correo("persistente");
+        await _bd.AutorizarAsync(correo);
+        var antes = DateTimeOffset.UtcNow;
+        var r = await _api.NuevoNavegador().EntrarAsync(ValidadorFicticio.Token("s-" + Guid.NewGuid().ToString("N"), correo));
+        var cookie = r.Headers.GetValues("Set-Cookie").Single(v => v.StartsWith("manifiestos.sesion="));
+        var expira = cookie.Split(';').Select(p => p.Trim()).Single(p => p.StartsWith("expires=", StringComparison.OrdinalIgnoreCase));
+        var vence = DateTimeOffset.Parse(expira["expires=".Length..], System.Globalization.CultureInfo.InvariantCulture);
+        Assert.InRange(vence, antes.AddDays(30).AddMinutes(-5), antes.AddDays(30).AddMinutes(5));
+    }
+
+    [Fact]
     public async Task Sin_sesion_me_responde_401()
     {
         Assert.Equal(HttpStatusCode.Unauthorized, (await _api.NuevoNavegador().GetAsync("/api/auth/me")).StatusCode);

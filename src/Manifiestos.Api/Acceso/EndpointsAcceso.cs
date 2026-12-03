@@ -75,7 +75,9 @@ public static class EndpointsAcceso
 
         var nombre = string.IsNullOrWhiteSpace(identidad.Nombre) ? identidad.Correo : identidad.Nombre.Trim();
         await http.SignInAsync(CookieAuthenticationDefaults.AuthenticationScheme,
-            ServiciosAcceso.CrearPrincipal(org, resultado.AccesoId!.Value, nombre, await repositorio.AbrirSesionWebAsync(org, resultado.AccesoId.Value, ct)));
+            ServiciosAcceso.CrearPrincipal(org, resultado.AccesoId!.Value, nombre, await repositorio.AbrirSesionWebAsync(org, resultado.AccesoId.Value, ct)),
+            // Persistente: la sesión sobrevive al cerrar el navegador y se renueva con el uso (ExpireTimeSpan + SlidingExpiration).
+            new AuthenticationProperties { IsPersistent = true });
         return Results.NoContent();
     }
 

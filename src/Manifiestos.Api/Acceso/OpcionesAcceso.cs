@@ -15,9 +15,12 @@ public sealed class OpcionesAcceso
     [Required]
     public Guid OrganizacionId { get; set; }
 
-    /// <summary>Duración de la sesión web sin actividad.</summary>
-    [Range(5, 24 * 60)]
-    public int MinutosSesion { get; set; } = 8 * 60;
+    /// <summary>
+    /// Duración de la sesión web sin actividad: 30 días renovables con el uso, igual que el acceso móvil (decisión 0021).
+    /// Cada petición revalida en el servidor la sesión y la cuenta, así que cerrar sesión o dar de baja corta el acceso al instante.
+    /// </summary>
+    [Range(5, 90 * 24 * 60)]
+    public int MinutosSesion { get; set; } = 30 * 24 * 60;
 
     /// <summary>Intentos de inicio de sesión por minuto y dirección IP.</summary>
     [Range(1, 10_000)]
