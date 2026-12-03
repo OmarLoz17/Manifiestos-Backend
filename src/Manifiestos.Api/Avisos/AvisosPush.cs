@@ -189,10 +189,13 @@ public sealed class AvisosTrabajo(NpgsqlDataSource datos, IEmisorPush emisor, IO
         catch (Exception e) { log.LogWarning(e, "No se pudo revisar si la ruta {Ruta} sale hoy.", rutaId); }
     }
 
-    /// <summary>«Hoy» de las rutas: zona horaria del negocio (Monterrey); la zona definitiva sigue pendiente (PG-18).</summary>
+    /// <summary>Zona del día operativo (decisión 0054): la misma que usan PostgreSQL, el panel y la app.</summary>
+    public const string ZonaOperativa = "America/Monterrey";
+
+    /// <summary>«Hoy» de las rutas en la zona operativa. Monterrey no tiene horario de verano desde 2022: el respaldo es UTC−6.</summary>
     public static DateOnly HoyLocal()
     {
-        try { return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, "America/Monterrey")); }
+        try { return DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeBySystemTimeZoneId(DateTime.UtcNow, ZonaOperativa)); }
         catch (TimeZoneNotFoundException) { return DateOnly.FromDateTime(DateTime.UtcNow.AddHours(-6)); }
     }
 }

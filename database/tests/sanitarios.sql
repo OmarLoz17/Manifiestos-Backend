@@ -130,7 +130,7 @@ SELECT negocio.armar_manifiesto_fosa_fija(pg_temp.uid('o'),pg_temp.uid('s'),pg_t
 SELECT pg_temp.tirada('t1','tir1','vsan',ARRAY['c1','c2','c3'],now()-interval '1 hour');
 SELECT pg_temp.afirmar((SELECT count(*)=1 FROM negocio.tirada_manifiesto WHERE tirada_id=pg_temp.uid('tir1')),'la tirada arma UN manifiesto');
 SELECT pg_temp.afirmar((SELECT m.tipo='sanitarios' AND m.cliente_id IS NULL FROM negocio.manifiesto m JOIN negocio.tirada_manifiesto tm ON tm.manifiesto_id=m.id),'manifiesto de sanitarios sin cliente');
-SELECT pg_temp.afirmar((SELECT v.numero_manifiesto=('002/'||extract(year FROM now() AT TIME ZONE 'UTC')::int) AND v.version_plantilla='sanitarios-1'
+SELECT pg_temp.afirmar((SELECT v.numero_manifiesto=('002/'||extract(year FROM now() AT TIME ZONE 'America/Monterrey')::int) AND v.version_plantilla='sanitarios-1'
    FROM negocio.version_manifiesto v JOIN negocio.tirada_manifiesto tm ON tm.manifiesto_id=v.manifiesto_id),'folio consecutivo compartido: fosa 001, sanitarios 002');
 SELECT pg_temp.afirmar((SELECT d.cantidad=1 AND d.unidad_cantidad='m3' AND d.naturaleza_cantidad='estimada' AND d.metodo_cuantificacion='capacidad_unidad_llena' AND d.numero_contenedores=66
    FROM negocio.detalle_manifiesto d JOIN negocio.version_manifiesto v ON v.id=d.version_id JOIN negocio.tirada_manifiesto tm ON tm.manifiesto_id=v.manifiesto_id),'renglón resumen: cantidad = capacidad de la unidad (1 m3) estimada; los baños siguen en numero_contenedores');
@@ -175,7 +175,7 @@ SELECT pg_temp.afirmar((SELECT banos=20 FROM pg_temp.carga('vsan')),'esperando n
 SELECT pg_temp.succion('c5','j2','pc',10,now()-interval '30 minutes');
 SELECT pg_temp.afirmar((SELECT estado='armada' AND faltantes=0 FROM negocio.estado_tirada WHERE tirada_id=pg_temp.uid('tir6')),'al llegar la succión la tirada se arma');
 SELECT pg_temp.afirmar((SELECT banos=0 FROM pg_temp.carga('vsan')),'la barra reinicia al armarse');
-SELECT pg_temp.afirmar((SELECT v.numero_manifiesto=('003/'||extract(year FROM now() AT TIME ZONE 'UTC')::int) FROM negocio.version_manifiesto v JOIN negocio.tirada_manifiesto tm ON tm.manifiesto_id=v.manifiesto_id WHERE tm.tirada_id=pg_temp.uid('tir6')),'folio consecutivo sin huecos');
+SELECT pg_temp.afirmar((SELECT v.numero_manifiesto=('003/'||extract(year FROM now() AT TIME ZONE 'America/Monterrey')::int) FROM negocio.version_manifiesto v JOIN negocio.tirada_manifiesto tm ON tm.manifiesto_id=v.manifiesto_id WHERE tm.tirada_id=pg_temp.uid('tir6')),'folio consecutivo sin huecos');
 -- Succión tardía: fecha anterior a una tirada ya armada, llega después: cuenta en la carga y NO en el manifiesto ya armado.
 SELECT pg_temp.succion('c6','j2','pc',7,now()-interval '5 hours');
 SELECT pg_temp.afirmar((SELECT banos=7 FROM pg_temp.carga('vsan')) AND (SELECT count(*)=0 FROM negocio.tirada_parada WHERE captura_id=pg_temp.uid('c6')),'succión tardía queda en la carga actual y fuera de la tirada anterior');
@@ -193,13 +193,21 @@ SELECT pg_temp.afirmar(pg_temp.motivo('t8')='tirada_no_resuelta' AND (SELECT est
   'captura declarada que llegó con otra unidad -> la tirada pasa a revisión (no espera para siempre)');
 COMMIT;
 
+-- 11b. PG-18 (decisión 0054): el año del folio es el de Monterrey. Una tirada firmada el 31-dic a las 20:00 (ya 2027 en UTC) sale con 2026.
+BEGIN;
+SELECT pg_temp.succion('c10','j2','pc',2,timestamptz '2026-12-31 19:00-06');
+SELECT pg_temp.tirada('t9','tir9','vsan',ARRAY['c10'],timestamptz '2026-12-31 20:00-06');
+SELECT pg_temp.afirmar((SELECT v.numero_manifiesto LIKE '%/2026' FROM negocio.version_manifiesto v JOIN negocio.tirada_manifiesto tm ON tm.manifiesto_id=v.manifiesto_id WHERE tm.tirada_id=pg_temp.uid('tir9')),
+  'el folio de una tirada del 31-dic a las 20:00 en Monterrey es del año 2026, no 2027 (UTC)');
+ROLLBACK;
+
 -- 12. Rollback no consume folio.
 DO $$
 DECLARE antes integer; despues integer;
 BEGIN
     SELECT ultimo INTO antes FROM negocio.contador_folio WHERE organizacion_id=pg_temp.uid('o');
     BEGIN
-        PERFORM negocio.siguiente_folio(pg_temp.uid('o'),pg_temp.uid('s'),extract(year FROM now() AT TIME ZONE 'UTC')::int);
+        PERFORM negocio.siguiente_folio(pg_temp.uid('o'),pg_temp.uid('s'),extract(year FROM now() AT TIME ZONE 'America/Monterrey')::int);
         RAISE EXCEPTION 'revertir' USING ERRCODE='P0001';
     EXCEPTION WHEN SQLSTATE 'P0001' THEN NULL; END;
     SELECT ultimo INTO despues FROM negocio.contador_folio WHERE organizacion_id=pg_temp.uid('o');
@@ -262,7 +270,7 @@ INSERT INTO negocio.captura_trabajo(organizacion_id,sucursal_id,captura_id,tipo,
     asignacion_trabajo,revision_trabajo,version_datos,requiere_firma_cliente,datos_orden,banos,banos_asignados)
 VALUES(pg_temp.uid('o'),pg_temp.uid('s'),pg_temp.uid('c10'),'SERVICIO_SANITARIOS',pg_temp.uid('p1'),pg_temp.uid('x'),pg_temp.uid('pc'),pg_temp.uid('j2'),'a','1','1',false,convert_to('{}','UTF8'),25,25);
 SELECT pg_temp.tirada('t10','tir10','vsan',ARRAY['c10'],(date_trunc('year', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') - interval '1 hour');
-SELECT pg_temp.afirmar((SELECT v.numero_manifiesto=('001/'||(extract(year FROM now() AT TIME ZONE 'UTC')::int-1))
+SELECT pg_temp.afirmar((SELECT v.numero_manifiesto=('001/'||(extract(year FROM now() AT TIME ZONE 'America/Monterrey')::int-1))
     FROM negocio.version_manifiesto v JOIN negocio.tirada_manifiesto tm ON tm.manifiesto_id=v.manifiesto_id WHERE tm.tirada_id=pg_temp.uid('tir10')),
   'el folio lleva el anio de la tirada (001/AAAA del anio en que se tiro), no el del servidor');
 SELECT pg_temp.afirmar((SELECT d.cantidad=1 AND d.numero_contenedores=25 FROM negocio.detalle_manifiesto d JOIN negocio.version_manifiesto v ON v.id=d.version_id

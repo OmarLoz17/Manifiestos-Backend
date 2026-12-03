@@ -257,7 +257,7 @@ public sealed class CapturasMovilTests(BaseDatosPrueba bd) : IClassFixture<BaseD
         Assert.Equal("2", await bd.ConsultarAsync($"SELECT count(*) FROM negocio.participante_manifiesto p JOIN negocio.version_manifiesto v ON v.id=p.version_id WHERE v.manifiesto_id='{m}'"));
         Assert.Equal("estimada", await bd.ConsultarAsync($"SELECT d.naturaleza_cantidad FROM negocio.detalle_manifiesto d JOIN negocio.version_manifiesto v ON v.id=d.version_id WHERE v.manifiesto_id='{m}'"));
         var folio1 = await bd.ConsultarAsync($"SELECT numero_manifiesto FROM negocio.version_manifiesto WHERE manifiesto_id='{m}'");
-        Assert.Matches(@"^\d{3}/" + DateTime.UtcNow.Year + "$", folio1);
+        Assert.Matches(@"^\d{3}/" + Manifiestos.Api.Avisos.AvisosTrabajo.HoyLocal().Year + "$", folio1);
         var correoPanel = $"imprimir-fosa-{Guid.NewGuid():N}@example.invalid";
         await bd.AutorizarAsync(correoPanel);
         using var panel = _api.NuevoNavegador();

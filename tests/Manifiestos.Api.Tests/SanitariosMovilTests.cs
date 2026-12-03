@@ -294,14 +294,14 @@ public sealed partial class SanitariosMovilTests(BaseDatosPrueba bd) : IClassFix
         var (c1, c2, tirada, capTirada) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         Assert.Equal(HttpStatusCode.OK, (await EnviarAsync(s.Http, Succion(s, e, c1, e.ParadaA, e.Jornada, 10, fecha: Ahora(-120)))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await EnviarAsync(s.Http, Succion(s, e, c2, e.ParadaC, e.Jornada2, 40, 8, fecha: Ahora(-60)))).StatusCode);
-        var folioAntes = int.Parse((await bd.ConsultarAsync($"SELECT coalesce(max(ultimo),0) FROM negocio.contador_folio WHERE organizacion_id='{Org}' AND sucursal_id='{Suc}' AND anio={DateTime.UtcNow.Year}")));
+        var folioAntes = int.Parse((await bd.ConsultarAsync($"SELECT coalesce(max(ultimo),0) FROM negocio.contador_folio WHERE organizacion_id='{Org}' AND sucursal_id='{Suc}' AND anio={Manifiestos.Api.Avisos.AvisosTrabajo.HoyLocal().Year}")));
         var sobreTirada = Tirada(s, e, capTirada, tirada, [c1, c2]);
         var r = await EnviarAsync(s.Http, sobreTirada);
         Assert.Equal(HttpStatusCode.OK, r.StatusCode);
         var cuerpo = (await r.Content.ReadAsStringAsync()).ToLowerInvariant();
         Assert.DoesNotContain("folio", cuerpo); Assert.DoesNotContain("manifiesto", cuerpo);
         Assert.Equal("1", await ManifiestosDeTiradaAsync(tirada));
-        Assert.Equal($"{folioAntes + 1:000}/{DateTime.UtcNow.Year}", await FolioDeAsync(tirada));   // contador compartido con fosa fija
+        Assert.Equal($"{folioAntes + 1:000}/{Manifiestos.Api.Avisos.AvisosTrabajo.HoyLocal().Year}", await FolioDeAsync(tirada));   // contador compartido con fosa fija
         Assert.Equal("0|0.000|0.0", await CargaAsync(e.Unidad));                                       // la barra reinicia en las dos rutas de la unidad
         Assert.Equal("PTAR NORTE", await bd.ConsultarAsync($"SELECT planta_nombre FROM negocio.tirada WHERE id='{tirada}'"));   // de la base, no del teléfono
         // El estado de la captura dice si el manifiesto ya se armó, sin folio ni datos.
@@ -313,7 +313,7 @@ public sealed partial class SanitariosMovilTests(BaseDatosPrueba bd) : IClassFix
         // Reenvío de la tirada: no crea otro manifiesto ni consume folio.
         Assert.Equal(HttpStatusCode.OK, (await EnviarAsync(s.Http, sobreTirada)).StatusCode);
         Assert.Equal("1", await ManifiestosDeTiradaAsync(tirada));
-        Assert.Equal(folioAntes + 1, int.Parse(await bd.ConsultarAsync($"SELECT max(ultimo) FROM negocio.contador_folio WHERE organizacion_id='{Org}' AND sucursal_id='{Suc}' AND anio={DateTime.UtcNow.Year}")));
+        Assert.Equal(folioAntes + 1, int.Parse(await bd.ConsultarAsync($"SELECT max(ultimo) FROM negocio.contador_folio WHERE organizacion_id='{Org}' AND sucursal_id='{Suc}' AND anio={Manifiestos.Api.Avisos.AvisosTrabajo.HoyLocal().Year}")));
         // Una succión posterior vuelve a sumar desde 0.
         Assert.Equal(HttpStatusCode.OK, (await EnviarAsync(s.Http, Succion(s, e, Guid.NewGuid(), e.ParadaB, e.Jornada, 20, 20))).StatusCode);
         Assert.Equal("20|0.320|32.0", await CargaAsync(e.Unidad));
@@ -324,7 +324,7 @@ public sealed partial class SanitariosMovilTests(BaseDatosPrueba bd) : IClassFix
         var nav = _api.NuevoNavegador();
         Assert.Equal(HttpStatusCode.NoContent, (await nav.EntrarAsync(ValidadorFicticio.Token($"s-{correo}", correo))).StatusCode);
         var texto = await nav.GetStringAsync("/api/manifiestos");
-        var m = JsonDocument.Parse(texto).RootElement.EnumerateArray().Single(x => x.GetProperty("folio").GetString() == $"{folioAntes + 1:000}/{DateTime.UtcNow.Year}" && x.GetProperty("tipo").GetString() == "sanitarios");
+        var m = JsonDocument.Parse(texto).RootElement.EnumerateArray().Single(x => x.GetProperty("folio").GetString() == $"{folioAntes + 1:000}/{Manifiestos.Api.Avisos.AvisosTrabajo.HoyLocal().Year}" && x.GetProperty("tipo").GetString() == "sanitarios");
         Assert.Equal(JsonValueKind.Null, m.GetProperty("cliente").ValueKind);
         // La fecha del manifiesto es la de la tirada (cuando firma quien recibe), no la del momento en que el servidor lo armó.
         var fechaTirada = DateTimeOffset.FromUnixTimeMilliseconds(long.Parse(await bd.ConsultarAsync($"SELECT floor(extract(epoch FROM fecha_captura) * 1000)::bigint FROM negocio.tirada WHERE id='{tirada}'")));
@@ -581,11 +581,11 @@ public sealed partial class SanitariosMovilTests(BaseDatosPrueba bd) : IClassFix
         Assert.Equal(HttpStatusCode.OK, (await EnviarAsync(s.Http, Succion(s, e, c1, e.ParadaA, e.Jornada, 10, fecha: Ahora(-10)))).StatusCode);
         Assert.Equal(HttpStatusCode.OK, (await EnviarAsync(s.Http, Tirada(s, e, cap1, t1, [c1]))).StatusCode);
         var folio = await FolioDeAsync(t1);
-        var ultimo = await bd.ConsultarAsync($"SELECT max(ultimo) FROM negocio.contador_folio WHERE organizacion_id='{Org}' AND sucursal_id='{Suc}' AND anio={DateTime.UtcNow.Year}");
+        var ultimo = await bd.ConsultarAsync($"SELECT max(ultimo) FROM negocio.contador_folio WHERE organizacion_id='{Org}' AND sucursal_id='{Suc}' AND anio={Manifiestos.Api.Avisos.AvisosTrabajo.HoyLocal().Year}");
         Assert.Equal(HttpStatusCode.OK, (await EnviarAsync(s.Http, Tirada(s, e, cap2, t2, [c1]))).StatusCode);   // doble toque con otro id
         Assert.Equal("tirada_capturas_ya_incluidas", await bd.ConsultarAsync($"SELECT motivo FROM negocio.captura_por_revisar WHERE captura_id='{cap2}'"));
         Assert.Equal("0", await ManifiestosDeTiradaAsync(t2));
-        Assert.Equal(ultimo, await bd.ConsultarAsync($"SELECT max(ultimo) FROM negocio.contador_folio WHERE organizacion_id='{Org}' AND sucursal_id='{Suc}' AND anio={DateTime.UtcNow.Year}"));
+        Assert.Equal(ultimo, await bd.ConsultarAsync($"SELECT max(ultimo) FROM negocio.contador_folio WHERE organizacion_id='{Org}' AND sucursal_id='{Suc}' AND anio={Manifiestos.Api.Avisos.AvisosTrabajo.HoyLocal().Year}"));
         Assert.Equal(folio, await FolioDeAsync(t1));
         // Succión tardía: fecha anterior a la tirada ya armada, llega después; no estaba declarada, así que queda en la carga actual.
         var tardia = Guid.NewGuid();
