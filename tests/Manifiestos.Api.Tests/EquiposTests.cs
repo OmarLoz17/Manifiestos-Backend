@@ -165,6 +165,24 @@ public sealed class EquiposTests(BaseDatosPrueba bd) : IClassFixture<BaseDatosPr
     }
 
     [Fact]
+    public async Task Aprobar_un_telefono_nuevo_cierra_el_anterior_de_la_misma_cuenta()
+    {
+        var o = await NuevoOperadorAsync(conEquipoPrevio: false);
+        var viejo = Guid.NewGuid(); var nuevo = Guid.NewGuid(); var tel1 = _api.NuevoNavegador(); var tel2 = _api.NuevoNavegador();
+        using var panel = await PanelAsync(escribir: true);
+        Assert.Equal(HttpStatusCode.OK, (await SolicitarAsync(tel1, o, viejo)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await SolicitarAsync(tel2, o, nuevo)).StatusCode);
+        var s = Assert.Single((await ListaAsync(panel)).Solicitudes, x => x.Correo == o.Correo);
+        Assert.Equal(HttpStatusCode.OK, (await PostPanelAsync(panel, $"/api/equipos/solicitudes/{s.Id}/aprobar")).StatusCode);
+
+        Assert.Single((await ListaAsync(panel)).Equipos, e => e.Correo == o.Correo);
+        Assert.Equal(HttpStatusCode.Forbidden, (await EntrarAsync(tel1, o, viejo)).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await EntrarAsync(tel2, o, nuevo)).StatusCode);
+        // La entrega anterior se cierra, no se borra.
+        Assert.Equal("2", await bd.ConsultarAsync($"SELECT count(*) FROM seguridad.asignacion_equipo ae JOIN seguridad.acceso_autorizado a ON a.id=ae.acceso_id WHERE a.correo_permitido='{o.Correo}'"));
+    }
+
+    [Fact]
     public async Task Dos_cuentas_no_comparten_el_primer_equipo()
     {
         var a = await NuevoOperadorAsync(conEquipoPrevio: false); var b = await NuevoOperadorAsync(conEquipoPrevio: false);
