@@ -12,5 +12,7 @@ docker run --rm -v "$origen:/o:ro" "$imagen" bash -c '
   pg_restore --list /o/base.dump | grep -q "TABLE DATA" &&
   tar tzf /o/archivos.tgz >/dev/null && tar tzf /o/claves_sesion.tgz >/dev/null &&
   grep -q "CREATE ROLE manifiestos_api" /o/roles.sql'
-RESPALDO_FRASE="$(cat "$clave")" openssl enc -d -aes-256-cbc -pbkdf2 -pass env:RESPALDO_FRASE < "$origen/secretos.tgz.enc" | tar tzf - | grep -q 'llave_validacion.pem'
+# Primero la lista completa y después la búsqueda: en tubería, «grep -q» cierra al primer hallazgo y tar falla («stdout: write error»).
+lista="$(RESPALDO_FRASE="$(cat "$clave")" openssl enc -d -aes-256-cbc -pbkdf2 -pass env:RESPALDO_FRASE < "$origen/secretos.tgz.enc" | tar tzf -)"
+grep -q 'llave_validacion.pem' <<<"$lista"
 echo "Respaldo verificado: $origen"
